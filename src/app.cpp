@@ -1,3 +1,5 @@
+#include "app.hpp"
+
 #include <thread>
 #include <optional>
 #include <atomic>
@@ -5,15 +7,43 @@
 #include <algorithm>
 #include <cstdlib>
 #include <chrono>
-#include <iostream>
+#include <stack>
+#include <random>
 #include <opencv2/opencv.hpp>
+#include <GL/glew.h>
+#include <GLFW/glfw3.h>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
 #include <string>
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
 #include "fps_meter.hpp"
-#include "app.hpp"
+#include "assets.hpp"
 
-GLFWwindow* window;
+namespace {
+GLuint compile_shader(GLenum type, const char* source)
+{
+    const GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+
+    GLint compiled = GL_FALSE;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    if (compiled == GL_TRUE)
+        return shader;
+
+    char log[1024]{};
+    glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+    std::cerr << "Triangle shader compilation failed: " << log << '\n';
+    glDeleteShader(shader);
+    return 0;
+}
+}
+
 bool App::init_camera(){
     constexpr const char* model_path =
         "resources/face_detection_yunet_2023mar.onnx";
@@ -115,11 +145,6 @@ void App::error_callback(int error, const char* description)
 {
     fprintf(stderr, "Error: %s\n", description);
 }
-static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
-{
-    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
-}
 void APIENTRY App::gl_debug_callback(
     GLenum source,
     GLenum type,
@@ -139,35 +164,106 @@ void App::glfw_scroll_callback(GLFWwindow* window, double xoffset, double yoffse
     std::cout << "Mouse scrolled: (" << xoffset << ", " << yoffset << ")\n";
 }
 void App::glfw_mouse_button_callback(GLFWwindow* window, int button, int action, int mods){
-    if (action == GLFW_PRESS)
-        std::cout << "Mouse button pressed: " << button << '\n';
-    else if (action == GLFW_RELEASE)
-        std::cout << "Mouse button released: " << button << '\n';
+    if (action != GLFW_PRESS)
+        return;
+
+    if (button == GLFW_MOUSE_BUTTON_LEFT && glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_NORMAL)
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    else if (button == GLFW_MOUSE_BUTTON_RIGHT)
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
 }
 void App::glfw_framebuffer_size_callback(GLFWwindow* window, int width, int height){
     std::cout << "Framebuffer resized to: " << width << "x" << height << '\n';
 }
 void App::glfw_key_callback(GLFWwindow* window, int key, int scancode, int action, int mods){
-    App* this_inst = static_cast<App*>(glfwGetWindowUserPointer(window));
-    if (!this_inst)
-    return;
-    if ((action == GLFW_PRESS) || (action == GLFW_REPEAT))
+    auto* app = static_cast<App*>(glfwGetWindowUserPointer(window));
+    if (!app || action != GLFW_PRESS)
+        return;
+
+    switch (key)
     {
-        switch (key)
-        {
-        case GLFW_KEY_ESCAPE:
+    case GLFW_KEY_ESCAPE:
+        if (glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED)
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+        else
             glfwSetWindowShouldClose(window, GLFW_TRUE);
-            break;
-        case GLFW_KEY_V:
-           this_inst->is_vsync_on = !this_inst->is_vsync_on;
-			glfwSwapInterval(this_inst->is_vsync_on);
-			std::cout << "VSync: " << this_inst->is_vsync_on << "\n";
-            break;  
-        default:
-            break;
-        }
+        break;
+    case GLFW_KEY_V:
+        app->is_vsync_on = !app->is_vsync_on;
+        glfwSwapInterval(app->is_vsync_on ? 1 : 0);
+        std::cout << "VSync: " << app->is_vsync_on << '\n';
+        break;
+    case GLFW_KEY_D:
+        app->show_imgui = !app->show_imgui;
+        break;
+    case GLFW_KEY_F11:
+        app->fullscreen_toggle_requested = true;
+        break;
+    default:
+        break;
     }
 }
+
+void App::toggle_fullscreen()
+{
+    if (glfwGetWindowMonitor(window))
+    {
+        const auto [x, y, width, height] = windowed_bounds;
+        glfwSetWindowMonitor(window, nullptr, x, y, width, height, GLFW_DONT_CARE);
+        if (windowed_maximized && !glfwGetWindowMonitor(window))
+            glfwMaximizeWindow(window);
+    }
+    else
+    {
+        WindowBounds bounds{};
+        glfwGetWindowPos(window, &bounds.x, &bounds.y);
+        glfwGetWindowSize(window, &bounds.width, &bounds.height);
+
+        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+        long long largest_overlap = 0;
+        int monitor_count = 0;
+        GLFWmonitor** monitors = glfwGetMonitors(&monitor_count);
+        for (int i = 0; i < monitor_count; ++i)
+        {
+            const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
+            if (!mode)
+                continue;
+
+            int x, y;
+            glfwGetMonitorPos(monitors[i], &x, &y);
+            const int overlap_width = std::max(0,
+                std::min(bounds.x + bounds.width, x + mode->width) - std::max(bounds.x, x));
+            const int overlap_height = std::max(0,
+                std::min(bounds.y + bounds.height, y + mode->height) - std::max(bounds.y, y));
+            const long long overlap = static_cast<long long>(overlap_width) * overlap_height;
+            if (overlap > largest_overlap)
+            {
+                largest_overlap = overlap;
+                monitor = monitors[i];
+            }
+        }
+
+        const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+        if (!mode)
+            return;
+
+        windowed_maximized = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_TRUE;
+        if (windowed_maximized)
+        {
+            // Save the normal bounds so the user can still unmaximize after returning.
+            glfwRestoreWindow(window);
+            glfwGetWindowPos(window, &bounds.x, &bounds.y);
+            glfwGetWindowSize(window, &bounds.width, &bounds.height);
+        }
+        windowed_bounds = bounds;
+        glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+        if (windowed_maximized && !glfwGetWindowMonitor(window))
+            glfwMaximizeWindow(window);
+    }
+
+    glfwSwapInterval(is_vsync_on ? 1 : 0);
+}
+
 void App::print_GLEW_info()
 {
     const GLubyte* vendor = (const GLubyte*)glGetString(GL_VENDOR);
@@ -241,7 +337,7 @@ void App::print_GLEW_info()
 bool App::init()
 {
     
-    /* Initialize the library */
+    glfwSetErrorCallback(error_callback);
     if (!glfwInit())
         return false;
     
@@ -250,8 +346,8 @@ bool App::init()
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     
     glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GLFW_TRUE);
-    /* Create a windowed mode window and its OpenGL context */
-    window = glfwCreateWindow(640, 480, "OpenGL - Window created", NULL, NULL);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    window = glfwCreateWindow(640, 480, "OpenGL - FPS: measuring...", nullptr, nullptr);
     if (!window)
     {
         glfwTerminate();
@@ -265,8 +361,7 @@ bool App::init()
     glewExperimental = GL_TRUE;
     if (glewInit() != GLEW_OK)
     {
-        glfwDestroyWindow(window);
-        glfwTerminate();
+        std::cerr << "Could not initialize GLEW.\n";
         return false;
     }
     //Allow OpenGL debug output
@@ -274,7 +369,6 @@ bool App::init()
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
     glDebugMessageCallback(gl_debug_callback, nullptr);
     //Register callbacks
-    glfwSetErrorCallback(error_callback);
     glfwSetKeyCallback(window, glfw_key_callback);
     
     glfwSetFramebufferSizeCallback(window, glfw_framebuffer_size_callback);
@@ -289,20 +383,155 @@ bool App::init()
     //print glew info of the current window
     print_GLEW_info();
     
+    if (!init_assets() || !init_imgui())
+        return false;
+
+    glfwShowWindow(window);
+    return true;
+}
+
+bool App::init_imgui()
+{
+    IMGUI_CHECKVERSION();
+    imgui_context = ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::StyleColorsDark();
+
+    // Install the ImGui callbacks after GLFW's app callbacks so ImGui can chain them.
+    if (!ImGui_ImplGlfw_InitForOpenGL(window, true) ||
+        !ImGui_ImplOpenGL3_Init("#version 460 core") ||
+        !ImGui_ImplOpenGL3_CreateDeviceObjects())
+    {
+        std::cerr << "Could not initialize ImGui.\n";
+        return false;
+    }
+    return true;
+}
+
+bool App::init_assets()
+{
+    constexpr auto vertex_source = R"(#version 460 core
+layout(location = 0) in vec3 position;
+uniform mat4 transform;
+void main()
+{
+    gl_Position = transform * vec4(position, 1.0);
+}
+)";
+    constexpr auto fragment_source = R"(#version 460 core
+out vec4 color;
+void main()
+{
+    color = vec4(1.0, 1.0, 1.0, 1.0);
+}
+)";
+
+    const GLuint vertex_shader = compile_shader(GL_VERTEX_SHADER, vertex_source);
+    const GLuint fragment_shader = compile_shader(GL_FRAGMENT_SHADER, fragment_source);
+    if (!vertex_shader || !fragment_shader)
+    {
+        if (vertex_shader) glDeleteShader(vertex_shader);
+        if (fragment_shader) glDeleteShader(fragment_shader);
+        return false;
+    }
+
+    shader_prog_ID = glCreateProgram();
+    glAttachShader(shader_prog_ID, vertex_shader);
+    glAttachShader(shader_prog_ID, fragment_shader);
+    glLinkProgram(shader_prog_ID);
+    glDetachShader(shader_prog_ID, vertex_shader);
+    glDetachShader(shader_prog_ID, fragment_shader);
+    glDeleteShader(vertex_shader);
+    glDeleteShader(fragment_shader);
+
+    GLint linked = GL_FALSE;
+    glGetProgramiv(shader_prog_ID, GL_LINK_STATUS, &linked);
+    if (linked != GL_TRUE)
+    {
+        char log[1024]{};
+        glGetProgramInfoLog(shader_prog_ID, sizeof(log), nullptr, log);
+        std::cerr << "Triangle shader program linking failed: " << log << '\n';
+        return false;
+    }
+
+    glCreateBuffers(1, &VBO_ID);
+    glNamedBufferData(VBO_ID, triangle_vertices.size() * sizeof(vertex),
+                      triangle_vertices.data(), GL_STATIC_DRAW);
+
+    glCreateVertexArrays(1, &VAO_ID);
+    glVertexArrayVertexBuffer(VAO_ID, 0, VBO_ID, 0, sizeof(vertex));
+    glVertexArrayAttribFormat(VAO_ID, 0, 3, GL_FLOAT, GL_FALSE, offsetof(vertex, position));
+    glVertexArrayAttribBinding(VAO_ID, 0, 0);
+    glEnableVertexArrayAttrib(VAO_ID, 0);
+
+    glClearColor(0.08f, 0.09f, 0.12f, 1.0f);
+    glEnable(GL_DEPTH_TEST);
     return true;
 }
 int App::run()
 {
     fps_meter FPS;
+    bool has_fps_sample = false;
+    const GLint transform_location = glGetUniformLocation(shader_prog_ID, "transform");
+    const auto model_view = glm::rotate(
+        glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.0f)),
+        glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     /* Loop until the user closes the window */
     while (!glfwWindowShouldClose(window))
     {
-        /* Render here */
-        glClear(GL_COLOR_BUFFER_BIT);
+        if (fullscreen_toggle_requested)
+        {
+            fullscreen_toggle_requested = false;
+            toggle_fullscreen();
+        }
 
-        /* ... more draw-calls ... */
-        /* ... */
-        /* ... */
+        int width, height;
+        glfwGetFramebufferSize(window, &width, &height);
+        if (width == 0 || height == 0)
+        {
+            glfwWaitEvents();
+            FPS.reset();
+            continue;
+        }
+
+        glViewport(0, 0, width, height);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        const glm::mat4 transform = glm::perspective(
+            glm::radians(45.0f), static_cast<float>(width) / height, 0.1f, 10.0f)
+            * model_view;
+        glUseProgram(shader_prog_ID);
+        glUniformMatrix4fv(transform_location, 1, GL_FALSE, glm::value_ptr(transform));
+        glBindVertexArray(VAO_ID);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(triangle_vertices.size()));
+
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+        if (show_imgui)
+        {
+            ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f));
+            if (ImGui::Begin("Display", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
+                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
+                ImGuiWindowFlags_NoCollapse))
+            {
+                if (has_fps_sample)
+                    ImGui::Text("FPS: %.1f", FPS.get());
+                else
+                    ImGui::TextUnformatted("FPS: measuring...");
+                ImGui::Text("VSync: %s (V)", is_vsync_on ? "on" : "off");
+                const bool cursor_captured =
+                    glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED;
+                ImGui::TextUnformatted(cursor_captured
+                    ? "Right-click or Esc to release cursor"
+                    : "Left-click to capture cursor");
+                ImGui::TextUnformatted("D toggles this panel");
+                ImGui::TextUnformatted("F11 toggles fullscreen");
+            }
+            ImGui::End();
+        }
+        ImGui::Render();
+        if (show_imgui)
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         
         /* Swap front and back buffers */
         glfwSwapBuffers(window);
@@ -314,12 +543,12 @@ int App::run()
         FPS.update();
         if (FPS.is_updated())
         {
+            has_fps_sample = true;
             std::string title = "OpenGL - FPS: " + std::to_string(static_cast<int>(FPS.get()));
             glfwSetWindowTitle(window, title.c_str());
         }
     }
 
-    glfwTerminate();
     return 0;
 }
 
@@ -382,6 +611,25 @@ std::optional<cv::Point2f> App::find_face(const cv::Mat& frame)
 
 App::~App()
 {
+    if (window)
+    {
+        glfwMakeContextCurrent(window);
+        if (imgui_context)
+        {
+            ImGui::SetCurrentContext(imgui_context);
+            if (ImGui::GetIO().BackendRendererUserData)
+                ImGui_ImplOpenGL3_Shutdown();
+            if (ImGui::GetIO().BackendPlatformUserData)
+                ImGui_ImplGlfw_Shutdown();
+            ImGui::DestroyContext(imgui_context);
+        }
+        if (VAO_ID) glDeleteVertexArrays(1, &VAO_ID);
+        if (VBO_ID) glDeleteBuffers(1, &VBO_ID);
+        if (shader_prog_ID) glDeleteProgram(shader_prog_ID);
+        glfwDestroyWindow(window);
+        glfwTerminate();
+    }
+
     if (capture.isOpened())
         capture.release();
 
