@@ -14,35 +14,22 @@
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include <string>
+#include <filesystem>
+#include <stdexcept>
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
+
+
 #include "fps_meter.hpp"
 #include "assets.hpp"
+#include "Mesh.hpp"
+#include "OBJloader.hpp"
+#include "ShaderProgram.hpp"
 
-namespace {
-GLuint compile_shader(GLenum type, const char* source)
-{
-    const GLuint shader = glCreateShader(type);
-    glShaderSource(shader, 1, &source, nullptr);
-    glCompileShader(shader);
-
-    GLint compiled = GL_FALSE;
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-    if (compiled == GL_TRUE)
-        return shader;
-
-    char log[1024]{};
-    glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
-    std::cerr << "Triangle shader compilation failed: " << log << '\n';
-    glDeleteShader(shader);
-    return 0;
-}
-}
 
 bool App::init_camera(){
     constexpr const char* model_path =
@@ -410,69 +397,33 @@ bool App::init_imgui()
 
 bool App::init_assets()
 {
-    constexpr auto vertex_source = R"(#version 460 core
-layout(location = 0) in vec3 position;
-uniform mat4 transform;
-void main()
-{
-    gl_Position = transform * vec4(position, 1.0);
-}
-)";
-    constexpr auto fragment_source = R"(#version 460 core
-out vec4 color;
-void main()
-{
-    color = vec4(1.0, 1.0, 1.0, 1.0);
-}
-)";
+    shader_library.emplace(
+        "simple_shader",
+        std::make_shared<ShaderProgram>(
+            std::filesystem::path("resources/shaders/simple.vert"),
+            std::filesystem::path("resources/shaders/simple.frag")));
 
-    const GLuint vertex_shader = compile_shader(GL_VERTEX_SHADER, vertex_source);
-    const GLuint fragment_shader = compile_shader(GL_FRAGMENT_SHADER, fragment_source);
-    if (!vertex_shader || !fragment_shader)
+    const std::filesystem::path filename = "resources/models/triangle.obj";
+    if (!std::filesystem::exists(filename))
     {
-        if (vertex_shader) glDeleteShader(vertex_shader);
-        if (fragment_shader) glDeleteShader(fragment_shader);
-        return false;
+        throw std::runtime_error("File does not exist: " + filename.string());
     }
-
-    shader_prog_ID = glCreateProgram();
-    glAttachShader(shader_prog_ID, vertex_shader);
-    glAttachShader(shader_prog_ID, fragment_shader);
-    glLinkProgram(shader_prog_ID);
-    glDetachShader(shader_prog_ID, vertex_shader);
-    glDetachShader(shader_prog_ID, fragment_shader);
-    glDeleteShader(vertex_shader);
-    glDeleteShader(fragment_shader);
-
-    GLint linked = GL_FALSE;
-    glGetProgramiv(shader_prog_ID, GL_LINK_STATUS, &linked);
-    if (linked != GL_TRUE)
+    std::vector<vertex> vertices;
+    std::vector<GLuint> indices;
+    if(!loadOBJ(filename, vertices, indices))
     {
-        char log[1024]{};
-        glGetProgramInfoLog(shader_prog_ID, sizeof(log), nullptr, log);
-        std::cerr << "Triangle shader program linking failed: " << log << '\n';
-        return false;
+        throw std::runtime_error("Loading failed: " + filename.string());
     }
+    mesh_library.emplace("triangle", std::make_shared<Mesh>(vertices, indices, GL_TRIANGLES));
 
-    glCreateBuffers(1, &VBO_ID);
-    glNamedBufferData(VBO_ID, triangle_vertices.size() * sizeof(vertex),
-                      triangle_vertices.data(), GL_STATIC_DRAW);
 
-    glCreateVertexArrays(1, &VAO_ID);
-    glVertexArrayVertexBuffer(VAO_ID, 0, VBO_ID, 0, sizeof(vertex));
-    glVertexArrayAttribFormat(VAO_ID, 0, 3, GL_FLOAT, GL_FALSE, offsetof(vertex, position));
-    glVertexArrayAttribBinding(VAO_ID, 0, 0);
-    glEnableVertexArrayAttrib(VAO_ID, 0);
-
-    glClearColor(0.08f, 0.09f, 0.12f, 1.0f);
-    glEnable(GL_DEPTH_TEST);
     return true;
 }
 int App::run()
 {
     fps_meter FPS;
     bool has_fps_sample = false;
-    const GLint transform_location = glGetUniformLocation(shader_prog_ID, "transform");
+    const auto current_shader = shader_library.at("simple_shader");
     const auto model_view = glm::rotate(
         glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.0f)),
         glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
@@ -499,10 +450,11 @@ int App::run()
         const glm::mat4 transform = glm::perspective(
             glm::radians(45.0f), static_cast<float>(width) / height, 0.1f, 10.0f)
             * model_view;
-        glUseProgram(shader_prog_ID);
-        glUniformMatrix4fv(transform_location, 1, GL_FALSE, glm::value_ptr(transform));
-        glBindVertexArray(VAO_ID);
-        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(triangle_vertices.size()));
+        current_shader->use();
+        current_shader->setUniform("transform", transform);
+        current_shader->setUniform("my_color", glm::vec4(1.0f));
+        for (const auto& entry : mesh_library)
+            entry.second->draw();
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
@@ -532,7 +484,7 @@ int App::run()
         ImGui::Render();
         if (show_imgui)
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        
+
         /* Swap front and back buffers */
         glfwSwapBuffers(window);
 
@@ -623,9 +575,8 @@ App::~App()
                 ImGui_ImplGlfw_Shutdown();
             ImGui::DestroyContext(imgui_context);
         }
-        if (VAO_ID) glDeleteVertexArrays(1, &VAO_ID);
-        if (VBO_ID) glDeleteBuffers(1, &VBO_ID);
-        if (shader_prog_ID) glDeleteProgram(shader_prog_ID);
+        mesh_library.clear();
+        shader_library.clear();
         glfwDestroyWindow(window);
         glfwTerminate();
     }
