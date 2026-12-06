@@ -29,6 +29,7 @@
 #include "Mesh.hpp"
 #include "OBJloader.hpp"
 #include "ShaderProgram.hpp"
+#include "meshgen.hpp"
 
 
 bool App::init_camera(){
@@ -355,6 +356,7 @@ bool App::init()
     glEnable(GL_DEBUG_OUTPUT);
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
     glDebugMessageCallback(gl_debug_callback, nullptr);
+    glClearColor(0.04f, 0.16f, 0.38f, 1.0f);
     //Register callbacks
     glfwSetKeyCallback(window, glfw_key_callback);
     
@@ -383,6 +385,8 @@ bool App::init_imgui()
     imgui_context = ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::StyleColorsDark();
+    ImGui::GetStyle().Colors[ImGuiCol_WindowBg] =
+        ImVec4(0.04f, 0.16f, 0.38f, 1.0f);
 
     // Install the ImGui callbacks after GLFW's app callbacks so ImGui can chain them.
     if (!ImGui_ImplGlfw_InitForOpenGL(window, true) ||
@@ -415,6 +419,7 @@ bool App::init_assets()
         throw std::runtime_error("Loading failed: " + filename.string());
     }
     mesh_library.emplace("triangle", std::make_shared<Mesh>(vertices, indices, GL_TRIANGLES));
+    mesh_library.emplace("cube", std::make_shared<Mesh>(generateCube()));
 
 
     return true;
@@ -447,14 +452,24 @@ int App::run()
 
         glViewport(0, 0, width, height);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        const glm::mat4 transform = glm::perspective(
+        const glm::mat4 view_projection = glm::perspective(
             glm::radians(45.0f), static_cast<float>(width) / height, 0.1f, 10.0f)
             * model_view;
         current_shader->use();
-        current_shader->setUniform("transform", transform);
         current_shader->setUniform("my_color", glm::vec4(1.0f));
         for (const auto& entry : mesh_library)
+        {
+            glm::mat4 transform = view_projection;
+            if (entry.first == "cube")
+            {
+                transform *= glm::translate(
+                    glm::mat4(1.0f), glm::vec3(0.55f, -0.3f, 0.0f));
+                transform *= glm::scale(
+                    glm::mat4(1.0f), glm::vec3(0.35f));
+            }
+            current_shader->setUniform("transform", transform);
             entry.second->draw();
+        }
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
