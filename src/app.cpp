@@ -356,7 +356,6 @@ bool App::init()
     glEnable(GL_DEBUG_OUTPUT);
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
     glDebugMessageCallback(gl_debug_callback, nullptr);
-    glClearColor(0.04f, 0.16f, 0.38f, 1.0f);
     //Register callbacks
     glfwSetKeyCallback(window, glfw_key_callback);
     
@@ -385,8 +384,6 @@ bool App::init_imgui()
     imgui_context = ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::StyleColorsDark();
-    ImGui::GetStyle().Colors[ImGuiCol_WindowBg] =
-        ImVec4(0.04f, 0.16f, 0.38f, 1.0f);
 
     // Install the ImGui callbacks after GLFW's app callbacks so ImGui can chain them.
     if (!ImGui_ImplGlfw_InitForOpenGL(window, true) ||
