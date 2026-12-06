@@ -14,7 +14,14 @@
 ShaderProgram::ShaderProgram(const std::string & vertex_shader_code, const std::string & fragment_shader_code) {
     // compile shaders and store IDs for linker
     auto vertex_shader   = compile_shader(vertex_shader_code, GL_VERTEX_SHADER);
-    auto fragment_shader = compile_shader(fragment_shader_code, GL_FRAGMENT_SHADER);
+    GLuint fragment_shader = 0;
+    try {
+        fragment_shader = compile_shader(fragment_shader_code, GL_FRAGMENT_SHADER);
+    }
+    catch (...) {
+        glDeleteShader(vertex_shader);
+        throw;
+    }
 
     std::vector<GLuint> shader_ids{vertex_shader, fragment_shader};
 
@@ -110,13 +117,27 @@ void ShaderProgram::setUniform(const std::string &name, const glm::mat4 &val) {
 }
 
 void ShaderProgram::setUniform(const std::string & name, const std::vector<GLint>& val) {
+    if (val.empty())
+        return;
     auto loc = getUniformLocation(name);
-    glProgramUniform1iv(ID_, loc, val.size(), reinterpret_cast<GLint const*>(val.data()));
+    glProgramUniform1iv(
+        ID_, loc, static_cast<GLsizei>(val.size()), val.data());
+}
+
+void ShaderProgram::setUniform(const std::string & name, const std::vector<GLfloat>& val) {
+    if (val.empty())
+        return;
+    auto loc = getUniformLocation(name);
+    glProgramUniform1fv(
+        ID_, loc, static_cast<GLsizei>(val.size()), val.data());
 }
    
 void ShaderProgram::setUniform(const std::string & name, const std::vector<glm::vec3>& val) {
+    if (val.empty())
+        return;
     auto loc = getUniformLocation(name);
-    glProgramUniform3fv(ID_, loc, val.size(), glm::value_ptr(val[0]));
+    glProgramUniform3fv(
+        ID_, loc, static_cast<GLsizei>(val.size()), glm::value_ptr(val.front()));
 }
     
 std::string ShaderProgram::getShaderInfoLog(const GLuint obj) {
