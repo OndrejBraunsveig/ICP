@@ -1,16 +1,21 @@
 #pragma once
 
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <memory>
+#include <utility>
 
 #include <GL/glew.h>
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
+#endif
 #include <glm/gtx/euler_angles.hpp>
 
-#include "OBJLoader.hpp"
+#include "OBJloader.hpp"
 #include "Mesh.hpp"
 #include "ShaderProgram.hpp"
 #include "Texture.hpp"
@@ -21,45 +26,53 @@ private:
     std::shared_ptr<Mesh> mesh;
     std::shared_ptr<ShaderProgram> shader;
     std::shared_ptr<Texture> texture;
-    glm::mat4 model_mx = glm::identity<glm::mat4>();
 
 public:
-    // Transformations
-    glm::vec3 position = glm::vec3(0.0f);
-    glm::vec3 scale = glm::vec3(1.0f);
-    glm::vec3 rotation = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f); // Yaw, pitch, roll = rot. along axes xyz (deg) = eulerAngles
+    glm::vec3 position{0.0f};
+    glm::vec3 rotation{0.0f};
+    glm::vec3 scale{1.0f};
 
     Model(const std::filesystem::path& filename,
         std::shared_ptr<ShaderProgram> shader,
-        std::shared_ptr<Texture> texture = std::make_shared<Texture>()
+        std::shared_ptr<Texture> texture = nullptr
     ):
-        shader(shader),
-        texture(texture)
+        shader(std::move(shader)),
+        texture(std::move(texture))
     {
         std::vector<vertex> vertices;
         std::vector<GLuint> indices;
-        load_OBJ(filename, vertices, indices);
+        if (!loadOBJ(filename, vertices, indices))
+            throw std::runtime_error("Loading failed: " + filename.string());
         mesh = std::make_shared<Mesh>(vertices, indices, GL_TRIANGLES);
     }
 
-   void setModelMatrix(glm::mat4 & m_m) {
-        model_mx = m_m;
+    Model(
+        std::shared_ptr<Mesh> mesh,
+        std::shared_ptr<ShaderProgram> shader,
+        std::shared_ptr<Texture> texture = nullptr
+    ):
+        mesh(std::move(mesh)),
+        shader(std::move(shader)),
+        texture(std::move(texture))
+    {
     }
     
-    // Draw
     void draw() {
         shader->activate();
-        // verify correct transformation order!
-        model_mx = glm::translate(model_mx, position);
-        model_mx = glm::scale(model_mx, glm::vec3(scale));
-        glm::mat4 rotm = glm::yawPitchRoll(glm::radians(eA.y), glm::radians(eA.x), glm::radians(eA.z)); //yaw, pitch, roll
-        model_mx = rotm * model_mx;
-        
-        shader->setUniform("u_model_mx", model_mx);
+        glm::mat4 model_matrix{1.0f};
+        model_matrix = glm::translate(model_matrix, position);
+        model_matrix *= glm::yawPitchRoll(
+            glm::radians(rotation.y),
+            glm::radians(rotation.x),
+            glm::radians(rotation.z));
+        model_matrix = glm::scale(model_matrix, scale);
 
-        texture->bind();
-        shader->setUniform("tex0", 0);
+        if (texture)
+        {
+            texture->bind();
+            shader->setUniform("tex0", 0);
+        }
 
-        mesh->draw();
+        mesh->draw(*shader, model_matrix);
     }
 };

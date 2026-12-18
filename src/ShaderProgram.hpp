@@ -30,8 +30,8 @@ public:
     // Move assign is allowed - ownership is transferred
     ShaderProgram& operator=(ShaderProgram&& other) noexcept;
 
-    // activate shader
-    void use(void) {  
+    // activate shader/ was called "use"
+    void activate(void) {  
         if (ID_==currently_used_) // already being used
             return;
         else {

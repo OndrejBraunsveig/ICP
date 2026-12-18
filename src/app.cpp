@@ -23,7 +23,6 @@
 #include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
 
-
 #include "fps_meter.hpp"
 #include "assets.hpp"
 #include "Mesh.hpp"
@@ -31,9 +30,9 @@
 #include "ShaderProgram.hpp"
 #include "meshgen.hpp"
 
-
-bool App::init_camera(){
-    constexpr const char* model_path =
+bool App::init_camera()
+{
+    constexpr const char *model_path =
         "resources/face_detection_yunet_2023mar.onnx";
 
     try
@@ -46,7 +45,7 @@ bool App::init_camera(){
             0.3f,
             5000);
     }
-    catch (const cv::Exception& error)
+    catch (const cv::Exception &error)
     {
         std::cerr << "Could not load face detector: " << error.what() << '\n';
         return false;
@@ -67,10 +66,10 @@ bool App::init_camera(){
 
     std::cout << "Camera: width=" << capture.get(cv::CAP_PROP_FRAME_WIDTH)
               << ", height=" << capture.get(cv::CAP_PROP_FRAME_HEIGHT) << '\n';
-              return true;
+    return true;
 }
 
-void App::tracker_thread(cv::VideoCapture & capture)
+void App::tracker_thread(cv::VideoCapture &capture)
 {
     cv::Mat frame;
     while (!tracker_stop_source_.stop_requested())
@@ -85,9 +84,9 @@ void App::tracker_thread(cv::VideoCapture & capture)
         const std::optional<cv::Point2f> center = find_face(frame);
         if (center)
         {
-          face_found = true; 
-          latest_frame = std::make_shared<const cv::Mat>(frame.clone());
-          normalized_coordinates = NormalizedCoordinates{center->x, center->y};
+            face_found = true;
+            latest_frame = std::make_shared<const cv::Mat>(frame.clone());
+            normalized_coordinates = NormalizedCoordinates{center->x, center->y};
         }
         else
         {
@@ -96,40 +95,42 @@ void App::tracker_thread(cv::VideoCapture & capture)
     }
 }
 
-void App::run_camera(){
+void App::run_camera()
+{
     fps_meter FPS;
-  std::jthread tracker_thread(&App::tracker_thread, this, std::ref(capture));
-  while(true){
-    
-    std::optional<cv::Point2f> center;
-    const auto frame = latest_frame.load();
-    cv::Mat result = frame ? *frame : cv::Mat::zeros(480, 640, CV_8UC3);
-    if (face_found)
+    std::jthread tracker_thread(&App::tracker_thread, this, std::ref(capture));
+    while (true)
     {
-      std::cout << "Face found at normalized coordinates: "
-      << normalized_coordinates.load().x << ", "
-      << normalized_coordinates.load().y << '\n';
-      center = cv::Point2f(normalized_coordinates.load().x, normalized_coordinates.load().y);
-      draw_cross_normalized(result, *center, 30);
-    }
-    else
-    {
-      std::cout << "No face detected.\n";
-    }
-    cv::imshow("Face detection", result);
-    
-    if (FPS.is_updated()) // display new value only once per interval (default = 1.0s)
-			std::cout << "FPS: " << FPS.get() << std::endl;
-            
-		FPS.update();
 
-    if (cv::pollKey() == 27)
-      break;
-  }   
+        std::optional<cv::Point2f> center;
+        const auto frame = latest_frame.load();
+        cv::Mat result = frame ? *frame : cv::Mat::zeros(480, 640, CV_8UC3);
+        if (face_found)
+        {
+            std::cout << "Face found at normalized coordinates: "
+                      << normalized_coordinates.load().x << ", "
+                      << normalized_coordinates.load().y << '\n';
+            center = cv::Point2f(normalized_coordinates.load().x, normalized_coordinates.load().y);
+            draw_cross_normalized(result, *center, 30);
+        }
+        else
+        {
+            std::cout << "No face detected.\n";
+        }
+        cv::imshow("Face detection", result);
 
-  tracker_stop_source_.request_stop();
+        if (FPS.is_updated()) // display new value only once per interval (default = 1.0s)
+            std::cout << "FPS: " << FPS.get() << std::endl;
+
+        FPS.update();
+
+        if (cv::pollKey() == 27)
+            break;
+    }
+
+    tracker_stop_source_.request_stop();
 }
-void App::error_callback(int error, const char* description)
+void App::error_callback(int error, const char *description)
 {
     fprintf(stderr, "Error: %s\n", description);
 }
@@ -139,32 +140,64 @@ void APIENTRY App::gl_debug_callback(
     GLuint id,
     GLenum severity,
     GLsizei length,
-    const GLchar* message,
-    const void* userParam)
+    const GLchar *message,
+    const void *userParam)
 {
     std::cerr << "OpenGL debug message [" << id << "]: "
               << message << '\n';
 }
-void App::glfw_cursor_position_callback(GLFWwindow* window, double xpos, double ypos){
-    std::cout << "Mouse moved to: (" << xpos << ", " << ypos << ")\n";
+void App::glfw_cursor_position_callback(GLFWwindow *window, double xpos, double ypos)
+{
+    auto *app = static_cast<App *>(glfwGetWindowUserPointer(window));
+    if (!app)
+        return;
+
+    if (glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED)
+    {
+        app->camera.ProcessMouseMovement(
+            static_cast<float>(xpos - app->cursorLastX),
+            static_cast<float>(app->cursorLastY - ypos));
+    }
+    app->cursorLastX = xpos;
+    app->cursorLastY = ypos;
 }
-void App::glfw_scroll_callback(GLFWwindow* window, double xoffset, double yoffset){
-    std::cout << "Mouse scrolled: (" << xoffset << ", " << yoffset << ")\n";
+void App::glfw_scroll_callback(GLFWwindow *window, double xoffset, double yoffset)
+{
+    auto app = static_cast<App *>(glfwGetWindowUserPointer(window));
+    if (!app)
+        return;
+
+    app->fov = std::clamp(app->fov - static_cast<float>(yoffset), 15.0f, 90.0f);
+    app->update_projection_matrix();
 }
-void App::glfw_mouse_button_callback(GLFWwindow* window, int button, int action, int mods){
-    if (action != GLFW_PRESS)
+void App::glfw_mouse_button_callback(GLFWwindow *window, int button, int action, int mods)
+{
+    auto *app = static_cast<App *>(glfwGetWindowUserPointer(window));
+    if (!app || action != GLFW_PRESS)
         return;
 
     if (button == GLFW_MOUSE_BUTTON_LEFT && glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_NORMAL)
+    {
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        glfwGetCursorPos(window, &app->cursorLastX, &app->cursorLastY);
+    }
     else if (button == GLFW_MOUSE_BUTTON_RIGHT)
         glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
 }
-void App::glfw_framebuffer_size_callback(GLFWwindow* window, int width, int height){
-    std::cout << "Framebuffer resized to: " << width << "x" << height << '\n';
+void App::glfw_framebuffer_size_callback(GLFWwindow *window, int width, int height)
+{
+    auto app = static_cast<App *>(glfwGetWindowUserPointer(window));
+    if (!app)
+        return;
+
+    app->width = width;
+    app->height = height;
+    glViewport(0, 0, width, height);
+    app->update_projection_matrix();
 }
-void App::glfw_key_callback(GLFWwindow* window, int key, int scancode, int action, int mods){
-    auto* app = static_cast<App*>(glfwGetWindowUserPointer(window));
+void App::glfw_key_callback(GLFWwindow *window, int key, int scancode, int action, int mods)
+{
+    auto *app = static_cast<App *>(glfwGetWindowUserPointer(window));
     if (!app || action != GLFW_PRESS)
         return;
 
@@ -191,6 +224,20 @@ void App::glfw_key_callback(GLFWwindow* window, int key, int scancode, int actio
         break;
     }
 }
+void App::update_projection_matrix(void)
+{
+    if (width < 1 || height < 1)
+        return;
+
+    float ratio = static_cast<float>(width) / height;
+
+    projection_matrix = glm::perspective(
+        glm::radians(fov),
+        ratio,               // Aspect Ratio. Depends on the size of your window.
+        0.1f,                // Near clipping plane. Keep as big as possible, or you'll get precision issues.
+        20000.0f             // Far clipping plane. Keep as little as possible.
+    );
+}
 
 void App::toggle_fullscreen()
 {
@@ -207,22 +254,22 @@ void App::toggle_fullscreen()
         glfwGetWindowPos(window, &bounds.x, &bounds.y);
         glfwGetWindowSize(window, &bounds.width, &bounds.height);
 
-        GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+        GLFWmonitor *monitor = glfwGetPrimaryMonitor();
         long long largest_overlap = 0;
         int monitor_count = 0;
-        GLFWmonitor** monitors = glfwGetMonitors(&monitor_count);
+        GLFWmonitor **monitors = glfwGetMonitors(&monitor_count);
         for (int i = 0; i < monitor_count; ++i)
         {
-            const GLFWvidmode* mode = glfwGetVideoMode(monitors[i]);
+            const GLFWvidmode *mode = glfwGetVideoMode(monitors[i]);
             if (!mode)
                 continue;
 
             int x, y;
             glfwGetMonitorPos(monitors[i], &x, &y);
             const int overlap_width = std::max(0,
-                std::min(bounds.x + bounds.width, x + mode->width) - std::max(bounds.x, x));
+                                               std::min(bounds.x + bounds.width, x + mode->width) - std::max(bounds.x, x));
             const int overlap_height = std::max(0,
-                std::min(bounds.y + bounds.height, y + mode->height) - std::max(bounds.y, y));
+                                                std::min(bounds.y + bounds.height, y + mode->height) - std::max(bounds.y, y));
             const long long overlap = static_cast<long long>(overlap_width) * overlap_height;
             if (overlap > largest_overlap)
             {
@@ -231,7 +278,7 @@ void App::toggle_fullscreen()
             }
         }
 
-        const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+        const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
         if (!mode)
             return;
 
@@ -254,32 +301,32 @@ void App::toggle_fullscreen()
 
 void App::print_GLEW_info()
 {
-    const GLubyte* vendor = (const GLubyte*)glGetString(GL_VENDOR);
+    const GLubyte *vendor = (const GLubyte *)glGetString(GL_VENDOR);
 
     if (vendor == nullptr)
         std::cout << "<Unknown>\n";
-    else 
+    else
         std::cout << "Vendor:" << vendor << '\n';
 
-    const GLubyte* renderer = (const GLubyte*)glGetString(GL_RENDERER);
+    const GLubyte *renderer = (const GLubyte *)glGetString(GL_RENDERER);
 
     if (renderer == nullptr)
         std::cout << "<Unknown>\n";
-    else 
+    else
         std::cout << "Renderer:" << renderer << '\n';
 
-    const GLubyte* version = (const GLubyte*)glGetString(GL_VERSION);
+    const GLubyte *version = (const GLubyte *)glGetString(GL_VERSION);
 
     if (version == nullptr)
         std::cout << "<Unknown>\n";
-    else 
+    else
         std::cout << "Version:" << version << '\n';
 
-    const GLubyte* shading_language_version = (const GLubyte*)glGetString(GL_SHADING_LANGUAGE_VERSION);
+    const GLubyte *shading_language_version = (const GLubyte *)glGetString(GL_SHADING_LANGUAGE_VERSION);
 
     if (shading_language_version == nullptr)
         std::cout << "<Unknown>\n";
-    else 
+    else
         std::cout << "Shading Language Version:" << shading_language_version << '\n';
 
     GLint gl_major_version;
@@ -292,17 +339,22 @@ void App::print_GLEW_info()
 
     std::cout << "Value of gl_minor_version:" << gl_minor_version << '\n';
 
-
     GLint gl_context_profile_info;
     glGetIntegerv(GL_CONTEXT_PROFILE_MASK, &gl_context_profile_info);
 
-    if ( gl_context_profile_info & GL_CONTEXT_CORE_PROFILE_BIT ) {
+    if (gl_context_profile_info & GL_CONTEXT_CORE_PROFILE_BIT)
+    {
         std::cout << "We are using CORE profile\n";
-    } else {
-        if ( gl_context_profile_info & GL_CONTEXT_COMPATIBILITY_PROFILE_BIT) {    
+    }
+    else
+    {
+        if (gl_context_profile_info & GL_CONTEXT_COMPATIBILITY_PROFILE_BIT)
+        {
             std::cout << "We are using COMPATIBILITY profile\n";
-        } else {
-                throw std::runtime_error("What??");
+        }
+        else
+        {
+            throw std::runtime_error("What??");
         }
     }
 
@@ -324,15 +376,15 @@ void App::print_GLEW_info()
 
 bool App::init()
 {
-    
+
     glfwSetErrorCallback(error_callback);
     if (!glfwInit())
         return false;
-    
+
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    
+
     glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GLFW_TRUE);
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     window = glfwCreateWindow(640, 480, "OpenGL - FPS: measuring...", nullptr, nullptr);
@@ -344,7 +396,7 @@ bool App::init()
     glfwSetWindowUserPointer(window, this);
     /* Make the window's context current */
     glfwMakeContextCurrent(window);
-    
+
     // initialize GLEW
     glewExperimental = GL_TRUE;
     if (glewInit() != GLEW_OK)
@@ -352,25 +404,29 @@ bool App::init()
         std::cerr << "Could not initialize GLEW.\n";
         return false;
     }
-    //Allow OpenGL debug output
+    glfwGetFramebufferSize(window, &width, &height);
+    glViewport(0, 0, width, height);
+    glEnable(GL_DEPTH_TEST);
+    update_projection_matrix();
+    // Allow OpenGL debug output
     glEnable(GL_DEBUG_OUTPUT);
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
     glDebugMessageCallback(gl_debug_callback, nullptr);
-    //Register callbacks
+    // Register callbacks
     glfwSetKeyCallback(window, glfw_key_callback);
-    
+
     glfwSetFramebufferSizeCallback(window, glfw_framebuffer_size_callback);
     glfwSetMouseButtonCallback(window, glfw_mouse_button_callback);
     glfwSetCursorPosCallback(window, glfw_cursor_position_callback);
     glfwSetScrollCallback(window, glfw_scroll_callback);
-    
-    // vsync
-    glfwSwapInterval(is_vsync_on?1:0);
+    glfwGetCursorPos(window, &cursorLastX, &cursorLastY);
 
-    
-    //print glew info of the current window
+    // vsync
+    glfwSwapInterval(is_vsync_on ? 1 : 0);
+
+    // print glew info of the current window
     print_GLEW_info();
-    
+
     if (!init_assets() || !init_imgui())
         return false;
 
@@ -411,13 +467,23 @@ bool App::init_assets()
     }
     std::vector<vertex> vertices;
     std::vector<GLuint> indices;
-    if(!loadOBJ(filename, vertices, indices))
+    if (!loadOBJ(filename, vertices, indices))
     {
         throw std::runtime_error("Loading failed: " + filename.string());
     }
-    mesh_library.emplace("triangle", std::make_shared<Mesh>(vertices, indices, GL_TRIANGLES));
-    mesh_library.emplace("cube", std::make_shared<Mesh>(generateCube()));
+    auto triangle_mesh = std::make_shared<Mesh>(vertices, indices, GL_TRIANGLES);
+    auto cube_mesh = std::make_shared<Mesh>(generateCube());
+    auto shader = shader_library.at("simple_shader");
 
+    auto triangle = std::make_shared<Model>(triangle_mesh, shader);
+    triangle->position = glm::vec3(-0.55f, 0.0f, 0.0f);
+    triangle->rotation = glm::vec3(0.0f, 20.0f, 0.0f);
+    model_library.emplace("triangle", std::move(triangle));
+
+    auto cube = std::make_shared<Model>(cube_mesh, shader);
+    cube->position = glm::vec3(0.55f, -0.3f, 0.0f);
+    cube->scale = glm::vec3(0.35f);
+    model_library.emplace("cube", std::move(cube));
 
     return true;
 }
@@ -425,46 +491,41 @@ int App::run()
 {
     fps_meter FPS;
     bool has_fps_sample = false;
-    const auto current_shader = shader_library.at("simple_shader");
-    const auto model_view = glm::rotate(
-        glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.0f)),
-        glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    glCullFace(GL_BACK);
+    glEnable(GL_CULL_FACE);
+    double previous_frame_time = glfwGetTime();
     /* Loop until the user closes the window */
     while (!glfwWindowShouldClose(window))
     {
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         if (fullscreen_toggle_requested)
         {
             fullscreen_toggle_requested = false;
             toggle_fullscreen();
         }
 
-        int width, height;
-        glfwGetFramebufferSize(window, &width, &height);
-        if (width == 0 || height == 0)
+        int framebuffer_width, framebuffer_height;
+        glfwGetFramebufferSize(window, &framebuffer_width, &framebuffer_height);
+        if (framebuffer_width == 0 || framebuffer_height == 0)
         {
             glfwWaitEvents();
+            previous_frame_time = glfwGetTime();
             FPS.reset();
             continue;
         }
 
-        glViewport(0, 0, width, height);
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        const glm::mat4 view_projection = glm::perspective(
-            glm::radians(45.0f), static_cast<float>(width) / height, 0.1f, 10.0f)
-            * model_view;
-        current_shader->use();
-        current_shader->setUniform("my_color", glm::vec4(1.0f));
-        for (const auto& entry : mesh_library)
+        const double current_frame_time = glfwGetTime();
+        const float delta_time = static_cast<float>(current_frame_time - previous_frame_time);
+        previous_frame_time = current_frame_time;
+        camera.Position += camera.ProcessInput(window, delta_time);
+
+        const auto shader = shader_library.at("simple_shader");
+        shader->activate();
+        shader->setUniform("uP_m", projection_matrix);
+        shader->setUniform("uV_m", camera.GetViewMatrix());
+        shader->setUniform("my_color", glm::vec4(1.0f));
+        for (const auto &entry : model_library)
         {
-            glm::mat4 transform = view_projection;
-            if (entry.first == "cube")
-            {
-                transform *= glm::translate(
-                    glm::mat4(1.0f), glm::vec3(0.55f, -0.3f, 0.0f));
-                transform *= glm::scale(
-                    glm::mat4(1.0f), glm::vec3(0.35f));
-            }
-            current_shader->setUniform("transform", transform);
             entry.second->draw();
         }
 
@@ -474,9 +535,7 @@ int App::run()
         if (show_imgui)
         {
             ImGui::SetNextWindowPos(ImVec2(10.0f, 10.0f));
-            if (ImGui::Begin("Display", nullptr, ImGuiWindowFlags_AlwaysAutoResize |
-                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
-                ImGuiWindowFlags_NoCollapse))
+            if (ImGui::Begin("Display", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoCollapse))
             {
                 if (has_fps_sample)
                     ImGui::Text("FPS: %.1f", FPS.get());
@@ -486,8 +545,11 @@ int App::run()
                 const bool cursor_captured =
                     glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED;
                 ImGui::TextUnformatted(cursor_captured
-                    ? "Right-click or Esc to release cursor"
-                    : "Left-click to capture cursor");
+                                           ? "Right-click or Esc to release cursor"
+                                           : "Left-click to capture cursor");
+                ImGui::TextUnformatted("WASD move; Space/Ctrl ascend and descend");
+                ImGui::TextUnformatted("Left Shift moves faster");
+                ImGui::TextUnformatted("Mouse look while cursor is captured");
                 ImGui::TextUnformatted("D toggles this panel");
                 ImGui::TextUnformatted("F11 toggles fullscreen");
             }
@@ -503,7 +565,7 @@ int App::run()
         /* Poll for and process events */
         glfwPollEvents();
 
-        //Measure FPS
+        // Measure FPS
         FPS.update();
         if (FPS.is_updated())
         {
@@ -517,7 +579,7 @@ int App::run()
 }
 
 void App::draw_cross_normalized(
-    cv::Mat& image,
+    cv::Mat &image,
     cv::Point2f center_normalized,
     int size)
 {
@@ -536,7 +598,7 @@ void App::draw_cross_normalized(
     cv::line(image, p3, p4, CV_RGB(255, 0, 0), 3);
 }
 
-std::optional<cv::Point2f> App::find_face(const cv::Mat& frame)
+std::optional<cv::Point2f> App::find_face(const cv::Mat &frame)
 {
     face_detector->setInputSize(frame.size());
 
@@ -587,7 +649,7 @@ App::~App()
                 ImGui_ImplGlfw_Shutdown();
             ImGui::DestroyContext(imgui_context);
         }
-        mesh_library.clear();
+        model_library.clear();
         shader_library.clear();
         glfwDestroyWindow(window);
         glfwTerminate();

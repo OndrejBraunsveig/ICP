@@ -13,8 +13,8 @@
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include "assets.hpp"
-#include "Mesh.hpp"
-
+#include "Model.hpp"
+#include "camera.hpp"
 
 struct ImGuiContext;
 class ShaderProgram;
@@ -27,13 +27,28 @@ class App {
     bool init();
     int run();
     
+
     private:
+    int width{640};
+    int height{480};
+    float fov{60.0f};
+    glm::mat4 projection_matrix{1.0f};
+    //camera related
+    Camera camera;
+
+    // remember last cursor position, move relative to that in the next frame
+    double cursorLastX{ 0 };
+    double cursorLastY{ 0 };
+
     bool init_camera();
     void run_camera();
     void print_GLEW_info();
     bool init_assets();
     bool init_imgui();
     void toggle_fullscreen();
+    void update_projection_matrix(void);
+
+
     std::optional<cv::Point2f> find_face(const cv::Mat& frame);
     void tracker_thread(cv::VideoCapture & capture);
     void draw_cross_normalized(
@@ -47,7 +62,7 @@ class App {
     std::atomic<bool> face_found{false};
     bool is_vsync_on{true};
     // shared library of meshes for all models, automatic resource management 
-    std::unordered_map<std::string, std::shared_ptr<Mesh>> mesh_library;
+    std::unordered_map<std::string, std::shared_ptr<Model>> model_library;
     // shared library of shaders for all models, automatic resource management 
     std::unordered_map<std::string, std::shared_ptr<ShaderProgram>> shader_library;
         

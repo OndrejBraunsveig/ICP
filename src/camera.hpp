@@ -1,7 +1,10 @@
 #pragma once
 
 #include <GLFW/glfw3.h>
+#include <glm/gtc/matrix_transform.hpp>
+#ifndef GLM_ENABLE_EXPERIMENTAL
 #define GLM_ENABLE_EXPERIMENTAL
+#endif
 #include <glm/glm.hpp>
 
 class Camera
@@ -9,21 +12,23 @@ class Camera
 public:
 
     // Camera Attributes
-    glm::vec3 Position{};
+    glm::vec3 Position{0.0f, 0.0f, 3.0f};
     glm::vec3 Front{};
     glm::vec3 Right{}; 
     glm::vec3 Up{}; // camera local UP vector
 
     GLfloat Yaw = -90.0f;
-    GLfloat Pitch =  0.0f;;
+    GLfloat Pitch = 0.0f;
     GLfloat Roll = 0.0f;
     
     // Camera options
-    GLfloat MovementSpeed = 1.0f;
+    GLfloat MovementSpeed = 2.5f;
     GLfloat MouseSensitivity = 0.25f;
     
-   Camera() : {
+    Camera()
+    {
         // Default constructor initializes camera's position and orientation
+        this->Up = glm::vec3(0.0f, 1.0f, 0.0f);
         this->updateCameraVectors();
     }
 
@@ -42,7 +47,6 @@ public:
     glm::vec3 ProcessInput(GLFWwindow* window, GLfloat deltaTime)
     {
         glm::vec3 direction = glm::vec3(0.0f);
-		GLfloat _movement_speed = MovementSpeed;
           
         if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
             direction += Front; // add unit vector to final direction  
@@ -56,13 +60,21 @@ public:
         if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
             direction += Right;
 
-        //... up, down, diagonal, ... 
-		//...shift to run...
+        const glm::vec3 world_up(0.0f, 1.0f, 0.0f);
+        if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
+            direction += world_up;
+
+        if (glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS)
+            direction -= world_up;
 
         if (glm::length(direction) == 0.0f)
             return glm::vec3(0.0f);
 
-        return glm::normalize(direction) * _movement_speed * deltaTime;
+        const bool sprinting =
+            glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+            glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+        const GLfloat speed_multiplier = sprinting ? 2.0f : 1.0f;
+        return glm::normalize(direction) * MovementSpeed * speed_multiplier * deltaTime;
     }
 
     void ProcessMouseMovement(GLfloat xoffset, GLfloat yoffset, GLboolean constraintPitch = GL_TRUE)

@@ -10,6 +10,7 @@
 
 #include "assets.hpp"
 #include "non_copyable.hpp"
+#include "ShaderProgram.hpp"
 
 class Mesh: private NonCopyable
 {
@@ -102,6 +103,11 @@ public:
     	} else {
     		glDrawElements(primitive_type_, indices_.size(), GL_UNSIGNED_INT, nullptr);
     	}
+    }
+
+    void draw(ShaderProgram& shader, const glm::mat4& model_matrix) {
+        shader.setUniform("uM_m", model_matrix);
+        draw();
     }
 
     ~Mesh() {
