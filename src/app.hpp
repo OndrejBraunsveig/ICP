@@ -4,6 +4,8 @@
 #include <atomic>
 #include <memory>
 #include <stop_token>
+#include <string>
+#include <unordered_map>
 #include <vector>
 #include <opencv2/core.hpp>
 #include <opencv2/objdetect/face.hpp>
@@ -11,8 +13,11 @@
 #include <GL/glew.h>
 #include <GLFW/glfw3.h>
 #include "assets.hpp"
+#include "Mesh.hpp"
+
 
 struct ImGuiContext;
+class ShaderProgram;
 
 class App {
     public:
@@ -41,6 +46,10 @@ class App {
     std::atomic<bool> no_more_frames{false};
     std::atomic<bool> face_found{false};
     bool is_vsync_on{true};
+    // shared library of meshes for all models, automatic resource management 
+    std::unordered_map<std::string, std::shared_ptr<Mesh>> mesh_library;
+    // shared library of shaders for all models, automatic resource management 
+    std::unordered_map<std::string, std::shared_ptr<ShaderProgram>> shader_library;
         
     struct NormalizedCoordinates
     {
@@ -69,17 +78,6 @@ class App {
     WindowBounds windowed_bounds{};
     bool windowed_maximized{false};
 
-    GLuint shader_prog_ID{ 0 };
-    GLuint VBO_ID{ 0 };
-    GLuint VAO_ID{ 0 };
-    
-    std::vector<vertex> triangle_vertices =
-    {
-    	{{0.0f,  0.5f,  0.0f}},
-    	{{0.5f, -0.5f,  0.0f}},
-    	{{-0.5f, -0.5f,  0.0f}}
-    };
-   
     //Callbacks
     static void error_callback(int error, const char* description);
     static void glfw_key_callback(GLFWwindow* window, int key, int scancode, int action, int mods);

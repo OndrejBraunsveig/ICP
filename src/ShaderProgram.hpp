@@ -1,0 +1,85 @@
+#pragma once
+
+#include <string>
+#include <filesystem>
+#include <unordered_map>
+#include <vector>
+
+#include <GL/glew.h> 
+#include <glm/glm.hpp>
+
+#include "non_copyable.hpp"
+
+class ShaderProgram : private NonCopyable {
+public:
+    // No default constructor. RAII - if constructed, it will be correctly initialized
+    // and can be rendered. OpenGL resources are guaranteed to be deallocated using destructor. 
+    // Double-free errors are prevented by making class non-copyable (therefore 
+    // double destruction of the same OpenGL shader is prevented). 
+    ShaderProgram(void) = delete; 
+
+    // you can add more constructors for pipeline with Geometry Shader, Tessellation Shader etc.
+    ShaderProgram(std::string const & vertex_shader_code, std::string const & fragment_shader_code);
+    ShaderProgram(std::filesystem::path const & VS_file, std::filesystem::path const & FS_file);
+
+    // Copy constructor and copy assign is deleted via inheritance from NonCopyable class
+    
+    // Move constructor is allowed - ownership is transferred
+    ShaderProgram(ShaderProgram&& other) noexcept;
+
+    // Move assign is allowed - ownership is transferred
+    ShaderProgram& operator=(ShaderProgram&& other) noexcept;
+
+    // activate shader
+    void use(void) {  
+        if (ID_==currently_used_) // already being used
+            return;
+        else {
+            glUseProgram(ID_);
+            currently_used_ = ID_;
+        }
+    };
+
+    // deactivate current shader program (i.e. activate shader no. 0)
+    void deactivate(void) { 
+        glUseProgram(0); 
+        currently_used_ = 0; 
+    };   
+
+    ~ShaderProgram(void) {  //deallocate shader program
+        deactivate();
+        glDeleteProgram(ID_);
+        ID_ = 0;
+    }
+    
+    GLuint getID(void) { return ID_; }
+    GLint  getAttribLocation(const std::string & name);
+    
+    // set uniform according to name 
+    // https://docs.gl/gl4/glUniform
+    void setUniform(const std::string & name, const GLfloat val);      
+    void setUniform(const std::string & name, const GLint val);        
+    void setUniform(const std::string & name, const glm::vec3 & val);  
+    void setUniform(const std::string & name, const glm::vec4 & val);  
+    void setUniform(const std::string & name, const glm::mat3 & val);   
+    void setUniform(const std::string & name, const glm::mat4 & val);
+    void setUniform(const std::string & name, const std::vector<GLint> & val);
+    void setUniform(const std::string & name, const std::vector<GLfloat> & val);
+    void setUniform(const std::string & name, const std::vector<glm::vec3> & val);
+
+
+private:
+    GLuint ID_{0}; // default = 0, empty shader
+    inline static GLuint currently_used_{0};
+    std::unordered_map<std::string, GLint> uniform_location_cache;
+
+    GLint getUniformLocation(const std::string & name);
+
+    std::string textFileRead(const std::filesystem::path & filename); // load text file
+
+    GLuint compile_shader(const std::string & source_code, const GLenum type); 
+    std::string getShaderInfoLog(const GLuint obj);    
+
+    GLuint link_shader(const std::vector<GLuint> shader_ids); 
+    std::string getProgramInfoLog(const GLuint obj);      
+};
